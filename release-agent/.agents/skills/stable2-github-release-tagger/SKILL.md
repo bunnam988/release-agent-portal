@@ -38,6 +38,13 @@ same repo, marked `tag_eligible: true` in
 - `generic-pkgrev.inc` updates are per component, not one shared tag value
 - Before creating any GitHub release, print the full per-repo plan and wait for explicit user confirmation
 - If `--dry-run` is present, print the full plan and preview the local `generic-pkgrev.inc` updates but do NOT create releases and do NOT edit files
+- **Never create a release/tag for a repo unless every READY PR commit mapped to it (its
+  `merge_commit_sha` values from `pr_list.yaml`) is a verified ancestor of `{repo_branch}`
+  first (see Step 3b).** Tagging the branch's current HEAD without the cherry-picks actually
+  present produces an empty/wrong release that looks successful but contains none of the
+  fixes — this has happened for real (9 releases created pointing at a 2-week-stale branch
+  tip because the GitHub repo cherry-pick step was skipped first). Skip tagging for any repo
+  that fails this check; do not tag it anyway and do not ask the user to override it.
 - No dedicated script exists for this skill. It uses only the `gh` CLI/GitHub MCP tools
   and direct file edits named above — do not assume a separate script exists anywhere.
 - A repo from `config/tracked_repos_gdcs_stable2.yaml` is only eligible for THIS skill's
@@ -214,6 +221,34 @@ This must represent the latest `X.Y.Z` base tag for the support branch.
 
 If no semver base tag is found for a repo, stop and report that repo.
 
+## Step 3b — Verify READY PR Commits Are Actually Cherry-Picked
+
+**This check is mandatory and runs for every eligible repo before Step 4 builds any tag
+plan.** Its purpose is to catch exactly one failure mode: this skill (or whatever ran
+before it) never actually cherry-picked the READY PR commits onto `{repo_branch}`, so
+tagging the branch's current tip would silently produce an empty/wrong release.
+
+For each eligible repo, using the same shallow clone from Step 3:
+
+1. For every `merge_commit_sha` captured for this repo in Step 1:
+   ```bash
+   git cat-file -e {merge_commit_sha} 2>/dev/null || git fetch origin {merge_commit_sha} --depth 1
+   git merge-base --is-ancestor {merge_commit_sha} origin/{repo_branch}
+   ```
+   Exit code `0` = present (ancestor of the branch). Non-zero = missing.
+2. If ANY `merge_commit_sha` for this repo is missing from `{repo_branch}`:
+   - Drop this repo from this run's tag/release/PKGREV scope entirely — do not create a
+     tag or release for it, and do not fall back to tagging HEAD anyway.
+   - Record it as `SKIPPED (cherry-pick not found)` with the specific missing PR
+     number(s) and short SHA(s), e.g.
+     `SKIPPED (cherry-pick not found): rdkcentral/utopia — PR #101 (3a9108f0) not on support/stable2`.
+   - Tell the user to run the GitHub repo cherry-pick step (`scripts/cherry_pick_to_stable2.py`
+     targeting `{repo_branch}`) for that repo first, then re-run this skill.
+3. If this check removes every eligible repo from a scope (core-nw or GDCS), report that
+   scope as fully skipped rather than silently producing an empty plan.
+4. Print this verification result for every repo (pass or skip) as part of Step 4's plan
+   output, not just internally.
+
 ## Step 4 — Build New Stable2 Tag and Release Plan
 
 For each eligible repo:
@@ -237,6 +272,7 @@ Base tag:       2.6.1
 New tag:        2.6.1_stable2_20260805
 Target branch:  support/stable2
 Release notes:  2.6.1...2.6.1_stable2_20260805
+Cherry-pick verified: ✓ (1/1 PR commits present on support/stable2)
 
 Repo:           rdkcentral/utopia
 Component:      utopia
@@ -246,6 +282,7 @@ Base tag:       2.2.1
 New tag:        2.2.1_stable2_20260805
 Target branch:  support/stable2
 Release notes:  2.2.1...2.2.1_stable2_20260805
+Cherry-pick verified: ✓ (2/2 PR commits present on support/stable2)
 
 Repo:           rdk-gdcs/cujo-qoo-module
 Component:      cujo-ni, cujo-fpingdq
@@ -255,6 +292,10 @@ Base tag:       1.4.0
 New tag:        1.4.0_stable2_20260805
 Target branch:  {mesh_support_branch}
 Release notes:  1.4.0...1.4.0_stable2_20260805
+Cherry-pick verified: ✓ (1/1 PR commits present on {mesh_support_branch})
+─────────────────────────────────────────────────────────────────────
+Skipped (cherry-pick not found — run GitHub repo cherry-pick first):
+  rdkcentral/ccsp-wifi — PR #205 (7f1a9c2e) not on support/stable2
 ─────────────────────────────────────────────────────────────────────
 Create GitHub stable2 releases for all repos above? [Y/n]
 ```
