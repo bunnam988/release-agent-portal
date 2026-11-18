@@ -39,6 +39,17 @@ FROM node:22-slim
 # pipelined item stuck retrying forever ("Tried to start delayed item...
 # but failed", repeating with no progress and no error/exit), hanging
 # the whole build rather than failing an attempt cleanly (observed once).
+# A dropped package on attempt 1 leaves dpkg with that package (and
+# everything depending on it) "unpacked but not configured" -- apt then
+# reports it as "already the newest version" on every later attempt and
+# refuses to proceed over the resulting unmet dependencies WITHOUT ever
+# re-fetching/configuring it, so every one of the 12 retries fails
+# identically forever even though only the very first attempt actually
+# hit the proxy drop (observed: all 12 attempts failed on the same 2
+# packages after one real drop on attempt 1). `apt-get install -f` between
+# attempts repairs that broken/unconfigured state so the next attempt can
+# actually re-fetch and configure the packages that failed, instead of
+# looping on the same unmet-dependency error 12 times for nothing.
 RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "15"; Acquire::https::Timeout "15"; Acquire::ForceIPv4 "true"; Acquire::http::Pipeline-Depth "0";' > /etc/apt/apt.conf.d/99-retry \
     && apt-get update \
     && for i in 1 2 3 4 5 6 7 8 9 10 11 12; do \
@@ -47,6 +58,7 @@ RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "15"; Acquire::https::Tim
             git-flow jq \
          && touch /tmp/apt-ok && break; \
          echo "apt-get install attempt $i/12 failed (likely a transient proxy drop) -- retrying in 5s..."; \
+         apt-get install -f -y || true; \
          sleep 5; \
        done \
     && test -f /tmp/apt-ok \

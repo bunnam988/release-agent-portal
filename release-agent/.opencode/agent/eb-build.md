@@ -217,6 +217,14 @@ whole run over one conflicting PR.**
 Only repos with at least one succeeded commit carry forward into Phase 3.
 Report, do not silently drop, any repo that fails entirely.
 
+After this phase finishes (even if zero repos succeeded), print:
+```text
+PHASE 2 COMPLETE
+Results:
+  Repos succeeded: {S}
+  Repos needing manual fix: {F}
+```
+
 ## Phase 3 — SRCREV Update + Gerrit Push (Code-Review -1)
 
 **Core-nw** — in the same `.eb-build/meta-rdk-broadband` workspace from

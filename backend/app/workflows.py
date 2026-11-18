@@ -391,6 +391,12 @@ CATALOG: list[Workflow] = [
                 required=True,
             ),
             WorkflowArg(
+                name="source_branch",
+                flag="--source-branch",
+                label="Source branch to read PR commits from (optional — default: develop)",
+                kind="text",
+            ),
+            WorkflowArg(
                 name="topic",
                 flag="--topic",
                 label="Gerrit topic (optional — auto-derived as ticket(s)_branch if blank)",
@@ -404,9 +410,64 @@ CATALOG: list[Workflow] = [
         help_steps=[
             "Takes the Jira ticket(s) you specify — comma-separated if more than one.",
             "Resolves each repo's GitHub branch automatically from the Gerrit branch you name (via its tag in meta-rdk-broadband's pkgrev.inc).",
-            "Finds and cherry-picks each ticket's merged PR(s) onto that resolved branch.",
+            "Finds and cherry-picks each ticket's merged PR(s) onto that resolved branch, reading commits from develop unless you give a different source branch.",
             "Computes a new hotfix tag per repo and updates SRCREV/PKGREV to match.",
             "Syncs any linked Gerrit changes under the Gerrit topic you specify (or an auto-derived one if left blank).",
+        ],
+    ),
+    Workflow(
+        id="eb-build",
+        label="EB Build (Test Only)",
+        description=(
+            "Generates a throwaway EB (engineering/test) build for one or more "
+            "Jira tickets: cherry-picks their PRs onto a brand-new GitHub branch "
+            "created from the Gerrit branch's current tip (never reuses an "
+            "existing branch), updates only SRCREV, and votes Code-Review -1 "
+            "with a do-not-merge note on every Gerrit change it pushes — "
+            "nothing it creates can land by accident."
+        ),
+        agent="eb-build",
+        starter_command="Start the EB build workflow.",
+        args=[
+            WorkflowArg(
+                name="tickets",
+                flag="--tickets",
+                label="Jira ticket(s) — comma-separated if more than one",
+                kind="text",
+                required=True,
+            ),
+            WorkflowArg(
+                name="gerrit_branch",
+                flag="--gerrit-branch",
+                label="Gerrit branch to create the new EB GitHub branch from",
+                kind="text",
+                required=True,
+            ),
+            WorkflowArg(
+                name="source_branch",
+                flag="--source-branch",
+                label="Source branch to read PR commits from (optional — default: develop)",
+                kind="text",
+            ),
+            WorkflowArg(
+                name="topic",
+                flag="--topic",
+                label="Gerrit topic (optional — auto-derived as eb_ticket(s)_branch if blank)",
+                kind="text",
+            ),
+            _DRY_RUN,
+        ],
+        mutating=True,
+        category="primary",
+        admin_only=False,
+        next_workflow_id="on-demand-cherry-pick",
+        help_steps=[
+            "Takes the Jira ticket(s) you specify — comma-separated if more than one.",
+            "Always creates a brand-new GitHub branch from the Gerrit branch's current tip — never reuses an existing branch, unlike On-Demand Cherry-Pick.",
+            "Cherry-picks each ticket's merged PR(s) onto that new branch.",
+            "Updates only SRCREV (no tag, no GitHub release, no PKGREV) and pushes that as a Gerrit change.",
+            "Immediately votes Code-Review -1 on every Gerrit change it pushes, with a note that it's for testing only — nothing here can merge by accident.",
+            "Once the resulting EB build is validated, run On-Demand Cherry-Pick with the same ticket(s)/branch to actually land it for release.",
         ],
     ),
     # ---- Mesh Components (rdk-gdcs org) -- a separate release process from
