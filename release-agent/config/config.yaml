@@ -34,6 +34,12 @@ mesh_pkgrev_file: "conf/include/generic-pkgrev.inc"
 # "Before Starting" step 4), this is only the pre-filled default.
 mesh_meta_support_branch: "stable2"
 
+# GitHub support branch track-for-stable2 compares `develop` against for GDCS
+# (rdk-gdcs) repos (branch comparison, not tag-based -- see that skill's
+# "GDCS (rdk-gdcs) Repos -- Branch Comparison" section). If this branch
+# doesn't exist on a given repo, that repo falls back to "support/stable2".
+gdcs_support_branch: "support/2026q4"
+
 # GitHub
 github_org: "rdkcentral"
 

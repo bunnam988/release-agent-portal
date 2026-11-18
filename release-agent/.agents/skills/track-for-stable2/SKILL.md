@@ -92,10 +92,15 @@ full rationale; this skill follows the identical rules:
     stable2 components — distinct from `config/mesh_components.yaml`, which
     belongs to the separate PR-based Mesh Components release pipeline and
     is NOT part of this skill's scope)
-  - Use every `repos[].url` entry from BOTH files as the combined scan
-    scope — both files were resolved once (clone the matching meta-layer,
-    parse `conf/include/generic-srcrev.inc`, resolve each component's
-    GitHub repo URL from recipe `SRC_URI`) and are kept up to date manually
+  - **Exclude `rdk-gdcs/apparmor-profiles` from this skill's scope.** It stays
+    in `tracked_repos_gdcs_stable2.yaml` for other skills (e.g.
+    stable2-srcrev-updater), but track-for-stable2 must never scan it or add
+    `{label}` to tickets derived from it.
+  - Use every `repos[].url` entry from BOTH files (minus the apparmor-profiles
+    exclusion above) as the combined scan scope — both files were resolved
+    once (clone the matching meta-layer, parse
+    `conf/include/generic-srcrev.inc`, resolve each component's GitHub repo
+    URL from recipe `SRC_URI`) and are kept up to date manually
   - Do **not** clone `meta-rdk-broadband`/`meta-rdk-comcast-broadband` or
     re-parse `generic-srcrev.inc` in this skill — that discovery already
     happened once and its result lives in these two files
@@ -162,6 +167,11 @@ repos:
 ```
 
 ## Commit Window Rules
+
+**Scope split — these tag-based rules apply to core-nw (`rdkcentral`) repos
+only.** GDCS (`rdk-gdcs`) repos never use tags/merge-base baselining or the
+incremental state file — see "GDCS (rdk-gdcs) Repos — Branch Comparison"
+further below for their (separate, simpler) window rule.
 
 ### First run per repo (no state marker)
 Bootstrap baseline from latest tag created on that component repo:
@@ -236,6 +246,39 @@ If no semver tag exists:
 - If baseline SHA equals current `origin/develop` HEAD, new commit count is 0.
 - In that case, do not backfill older history.
 
+## GDCS (rdk-gdcs) Repos — Branch Comparison (no tags, no state)
+
+GDCS repos (after excluding `apparmor-profiles`, see Step 1) do **not** use
+semver-tag or merge-base baselining like core-nw, and do **not** use the
+incremental state file at all. Every run, compare two live GitHub branches
+directly:
+
+1. Resolve the GDCS support branch to compare against, per repo:
+   - Preferred: `{gdcs_support_branch}` from `config/config.yaml` (default
+     `support/2026q4`).
+   - Check it exists on that repo: `git ls-remote --exit-code origin
+     {gdcs_support_branch}` (nonzero exit = branch not found).
+   - If it does NOT exist on that repo, fall back to `support/stable2` for
+     that repo only — do not fail the repo over a missing quarterly branch.
+   - Print which branch was actually used per repo: `{owner/repo}: comparing
+     develop vs {branch_used}`.
+2. Find commits present on `develop` but not yet on the resolved support
+   branch:
+   ```bash
+   git rev-list --reverse origin/{branch_used}..origin/develop
+   ```
+3. Feed every commit in that list into Step 3 onward exactly like a core-nw
+   "new commit" (PR-merge filtering, Jira ID extraction in Step 4, label
+   targets in Step 6) — there is no `baseline_sha`, tag, or state marker for
+   these repos; the comparison is always done fresh against the current tips
+   of `develop` and `{branch_used}`, every single run.
+4. Idempotency comes from the normal Step 6 label check (skip tickets that
+   already have `{label}`), not from a state marker — this is what stops the
+   label from being re-added on repeat runs for these repos.
+5. Skip `track_for_stable2_state.yaml` entirely for GDCS repos — no load in
+   Step 2, no write in Step 7 (core-nw repos keep using the state file as
+   before).
+
 ## Step 1 — Resolve Repo Scope
 1. Parse flags and detect mode.
 2. Build final repo list:
@@ -244,7 +287,8 @@ If no semver tag exists:
        `/workspace/config/tracked_repos_gdcs_stable2.yaml`
     2. Use every `repos[].url` entry from both files as the scan scope,
        tagging each with its org (`rdkcentral` vs `rdk-gdcs`) for the
-       identity-switch rule above
+       identity-switch rule above — EXCEPT drop `rdk-gdcs/apparmor-profiles`,
+       which is never scanned or labeled by this skill
     3. Both files are static, manually-maintained resolutions of a
        `generic-srcrev.inc` (see each file's own header and
        `specs/srcrev-parsing.md` for how core-nw's was originally produced)
@@ -266,20 +310,33 @@ Production mode failure handling:
 ## Step 2 — Load State
 1. Read `track_for_stable2_state.yaml` if present.
 2. If missing, initialize empty state structure in memory.
-3. For each selected repo, determine if it is first-run or incremental-run.
+3. For each selected core-nw repo, determine if it is first-run or
+   incremental-run.
+4. GDCS repos never consult or populate this state file — they always use
+   the branch-comparison rule (see "GDCS (rdk-gdcs) Repos — Branch
+   Comparison" above), regardless of what's in state.
 
 ## Step 3 — Fetch New Merged Commits on Develop
 For each repo:
 0. Apply the GitHub Identity switch above for this repo's org before any
    `git`/`gh` command below.
-1. Resolve baseline marker:
-  - First-run: latest created component tag commit SHA.
-   - Incremental: `last_processed_commit_sha`.
+1. Resolve baseline marker — core-nw (`rdkcentral`) repos vs GDCS
+   (`rdk-gdcs`) repos use different rules:
+   - Core-nw:
+     - First-run: latest created component tag commit SHA.
+     - Incremental: `last_processed_commit_sha`.
+   - GDCS (per "GDCS (rdk-gdcs) Repos — Branch Comparison" above):
+     - `baseline_sha` = tip of the resolved support branch (`{gdcs_support_branch}`
+       from config, default `support/2026q4`, falling back to `support/stable2`
+       if that branch doesn't exist on the repo) — never a tag, never
+       `last_processed_commit_sha`.
 2. Fetch commits from `develop` after baseline using git range:
   - `git rev-list --reverse --merges {baseline_sha}..origin/develop`
   - If PR merge strategy is squash/rebase and merge commits are absent, fallback:
     `git rev-list --reverse {baseline_sha}..origin/develop` then filter by PR pattern.
   - Build `allowed_sha_set` exactly from `{baseline_sha}..origin/develop`.
+  - (This is the same range mechanics for both org types — only how
+    `baseline_sha` itself was resolved in step 1 above differs.)
 3. Keep only merge-related commits relevant for PR flow:
    - Preferred source: PRs merged into develop.
    - Fallback: commits whose title contains `(#\d+)`.
@@ -381,7 +438,11 @@ Dry-run behavior for Step 6:
 - Do NOT ask for confirmation prompt in dry-run.
 
 ## Step 7 — Update State (skip in dry-run)
-For each repo:
+GDCS repos are skipped entirely in this step — they never write to
+`track_for_stable2_state.yaml` (see "GDCS (rdk-gdcs) Repos — Branch
+Comparison" above). Only core-nw repos follow the rest of this step.
+
+For each core-nw repo:
 - If new commits were found:
   - Set `last_processed_commit_sha` to newest processed commit SHA.
   - Set `last_processed_commit_time_utc` to newest commit time.
@@ -440,6 +501,12 @@ If incremental run (baseline from state):
 Baseline Type:     Previous processed commit (incremental run)
 Last Processed:    {8_char_sha}        ← Example: "xyz98765"
 Processed On:      {YYYY-MM-DD HH:MM}  ← Example: "2026-07-30 10:30"
+```
+
+If GDCS repo (branch comparison, no tag/state):
+```
+Baseline Type:     Branch comparison (develop vs {branch_used})
+Compared Branch:   {branch_used}        ← "support/2026q4" or fallback "support/stable2"
 ```
 
 **C. New commits section:**
