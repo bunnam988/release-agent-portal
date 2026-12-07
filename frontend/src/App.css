@@ -2371,6 +2371,17 @@ button:disabled {
   color: var(--text-muted);
 }
 
+/* .transcript sets monospace + pre-wrap for the raw log feel, but markdown
+   content (tables, headings, lists -- see SessionView's log-line rendering)
+   needs normal text flow/wrapping instead, or table cells and paragraphs
+   break and the font looks wrong. Scoped to just these lines so plain
+   log-line/reasoning text keeps its monospace activity-log look. */
+.log-line.result-text {
+  white-space: normal;
+  font-family: 'Inter', sans-serif;
+  padding: 6px 0;
+}
+
 .log-reasoning {
   color: var(--text-dim);
   font-style: italic;

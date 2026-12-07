@@ -15,7 +15,9 @@ metadata:
 Automation of the stable2 release workflow using READY evaluation, PR collection, and meta sync. This orchestrator:
 1. Tracks tickets merged to develop (adds track_for_stable2 label)
 2. Filters candidates not yet considered
-3. Evaluates RM Approved status (including parent tickets)
+3. Evaluates RM Approved status (including parent tickets) — a ticket is
+   READY if its current status is `RM Approved`, `Ready for Release Test`,
+   OR `Ready for Patch Test`, not just a literal `RM Approved` match
 4. Collects PRs for approved tickets + dependencies
 5. Runs stable2 meta sync orchestration with separated intents:
   - optional GitHub repo cherry-pick script
@@ -61,7 +63,8 @@ Automation of the stable2 release workflow using READY evaluation, PR collection
                               ↓
 ┌─────────────────────────────────────────────────────────────────┐
 │ PHASE 3: EVALUATION                                             │
-│ stable2-status-evaluator → filters RM Approved, checks parents │
+│ stable2-status-evaluator → filters RM Approved / Ready for      │
+│ Release Test / Ready for Patch Test, checks parents             │
 │ ✓ Read-only, no confirmation needed                            │
 └─────────────────────────────────────────────────────────────────┘
                               ↓
@@ -367,7 +370,13 @@ Proceed to Phase 3? [Y/n]
 
 **Skill:** `stable2-status-evaluator`
 
-**Purpose:** Fetch detailed status, filter for RM Approved tickets, check parent ticket status.
+**Purpose:** Fetch detailed status, filter for RM Approved tickets (also
+includes `Ready for Release Test` and `Ready for Patch Test` — see
+Critical Constraints in `stable2-status-evaluator`), check parent ticket
+status, and map every ticket's linked dependencies — `stable2-status-
+evaluator` will pause with its own per-ticket question (Step 2b) if a
+dependency isn't yet approved; answer those as they come up, same as any
+other confirmation gate.
 
 ### Step 3.1 — Ask to proceed
 
@@ -381,7 +390,11 @@ This phase will:
   ✓ Check RM Approved state (including changelog)
   ✓ Verify parent ticket status
   ✓ Identify dependencies and blockers
-  ✓ Filter for READY tickets only (RM Approved = Yes)
+  ✓ Map every ticket's linked dependencies and ask per-ticket if any
+    dependency isn't yet approved (see stable2-status-evaluator Step 2b)
+  ✓ Filter for READY tickets only (current status is RM Approved,
+    Ready for Release Test, OR Ready for Patch Test — NOT a literal
+    match on "RM Approved" alone)
   
 Proceed with Phase 3? [Y/n]
 ```
@@ -399,7 +412,10 @@ Proceed with Phase 3? [Y/n]
 Where:
 - `{all_args}` = ALL arguments passed to orchestrator
 - stable2-status-evaluator will use supported arguments and ignore others
-- Note: This is read-only, --dry-run has no effect but can be passed through
+- Note: This is read-only (no Jira writes), but it may still pause with
+  its own interactive question (Step 2b's dependency-approval gate) —
+  that's expected, answer it and the skill will continue; `--dry-run` has
+  no effect on it either way and can be passed through
 
 **Invoke skill** and wait for completion.
 
@@ -408,9 +424,16 @@ Where:
 From stable2-status-evaluator output, extract tickets where `readiness = "READY"`.
 
 **Filter criteria (as per skill logic):**
-- RM Approved = Yes
+- RM Approved = Yes — meaning current status is `RM Approved`, `Ready for
+  Release Test`, OR `Ready for Patch Test` (do not re-filter this list down
+  to the literal `RM Approved` status only; stable2-status-evaluator already
+  resolved all three into `rm_approved = Yes`)
 - No active blockers
 - Parent ticket done (if exists)
+- Not held back via Step 2b's dependency-approval gate (a ticket the user
+  declined to proceed with despite an unapproved dependency comes back as
+  `readiness = "HELD_FOR_DEPENDENCY"`, not `"READY"` — exclude it the same
+  as any other non-READY ticket, do not re-ask here)
 
 Save READY ticket list to: `stable2_ready_tickets.txt` (comma-separated keys)
 
@@ -423,7 +446,7 @@ PHASE 3 COMPLETE
 
 Results from stable2-status-evaluator:
   Total analyzed:     {N}
-  RM Approved (READY): {K}
+  RM Approved (READY): {K} (includes RM Approved, Ready for Release Test, and Ready for Patch Test)
   Needs Approval:     {M}
   Blocked:            {B}
 ```

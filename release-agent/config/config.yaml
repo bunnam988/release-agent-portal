@@ -23,6 +23,9 @@ gerrit_repo: "rdk/yocto_oe/layers/meta-rdk-broadband"
 # NOT INDEPENDENTLY VERIFIED -- update this path if it's wrong.
 mesh_gerrit_repo: "rdk/yocto_oe/layers/meta-rdk-comcast-broadband"
 mesh_srcrev_file: "conf/include/generic-srcrev.inc"
+# Used only by eb-build (meta-rdk-comcast-broadband), parallel to branch_file
+# above -- same NOT INDEPENDENTLY VERIFIED caveat applies.
+mesh_branch_file: "conf/include/generic-branch.inc"
 # Most GDCS stable2 components are SRCREV-only (no GitHub tag/release, no
 # PKGREV) -- only repos marked tag_eligible: true in
 # config/tracked_repos_gdcs_stable2.yaml (today: cujo-ni/cujo-fpingdq, both
@@ -59,6 +62,11 @@ support_tag_format: "{base_tag}_stable2_{YYYYMMDD}"
 # Paths
 srcrev_file: "conf/include/generic-srcrev.inc"
 pkgrev_file: "conf/include/generic-pkgrev.inc"
+# Used only by eb-build (meta-rdk-broadband) -- tracks the feature branch
+# name per component (BRANCH_pn-<component> = "feature/..."), NOT
+# INDEPENDENTLY VERIFIED against the real file -- update the path/variable
+# convention in eb-build.md Phase 3 if it's wrong.
+branch_file: "conf/include/generic-branch.inc"
 meta_sync_workspace: ".stable2-meta-sync"
 # UPDATE THIS : full path to open_source_commits_monitor.xlsx on local desktop
 commits_xlsx: "/mnt/c/Users/ssugumar/OneDrive - Comcast/Suganya/Biweekly Release/open_source_commits_monitor.xlsx"

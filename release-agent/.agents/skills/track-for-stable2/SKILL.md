@@ -1,6 +1,6 @@
 ---
 name: track-for-stable2
-description: "Use when you want to discover newly merged PR commits on develop and add a tracking label (default track_for_stable2) on Jira tickets. Runs incrementally using saved state per repo. First run bootstraps from the latest tag created on each component repo; subsequent runs fetch only commits after last processed marker."
+description: "Use when you want to discover newly merged PR commits on develop and add a tracking label (default track_for_stable2) on Jira tickets. Runs incrementally using saved state per repo. First run bootstraps from the tag immediately before the latest tag created on each component repo (so commits folded into the latest tag while it was being cut are not missed); subsequent runs fetch only commits after last processed marker."
 license: Comcast
 argument-hint: "Optional: '--label <name>' to use a different Jira label instead of the default track_for_stable2, '--test-repo' to run only the 6 approved fork repos, '--test-repo <url>' to run one approved fork only, '--dry-run' to print results without updating state, '--reset-state' to rebuild baseline markers"
 metadata:
@@ -158,7 +158,7 @@ last_success_run_utc: ""
 repos:
   <owner/repo>:
     mode: "baseline|incremental"
-    baseline_source: "latest_component_tag"
+    baseline_source: "previous_component_tag"
     baseline_tag: ""
     baseline_commit_sha: ""
     last_processed_commit_sha: ""
@@ -174,7 +174,7 @@ incremental state file — see "GDCS (rdk-gdcs) Repos — Branch Comparison"
 further below for their (separate, simpler) window rule.
 
 ### First run per repo (no state marker)
-Bootstrap baseline from latest tag created on that component repo:
+Bootstrap baseline from the tag immediately **before** the latest tag created on that component repo — do NOT baseline from the latest tag itself. Any commits merged into `develop` while the latest tag was being cut are already folded into that tag; if the latest tag were used as baseline, those commits would never show up as "new" and their Jira tickets would silently miss the label. Using the tag before it keeps that window open:
 
 **CRITICAL: Tag Selection Algorithm (must be implemented EXACTLY as specified)**
 
@@ -192,9 +192,11 @@ Bootstrap baseline from latest tag created on that component repo:
    - Examples that MATCH: `1.2.3`, `2.7.1`, `10.0.0`
    - Examples to SKIP: `v1.2.3`, `1.2.3-rc1`, `1.2.3_stable2`, `1.2.3_hotfix`, `release-1.2.3`
 
-3. **Select FIRST matching tag:**
-   - The first tag in the sorted list that matches the pattern is selected
-   - This is the "latest created" semver tag
+3. **Select the SECOND matching tag (the one immediately before the latest):**
+   - Do NOT select the first (latest) tag in the sorted list — skip it.
+   - Select the next tag after it in the sorted list that matches the pattern — this is the tag created immediately before the current latest tag.
+   - Using this tag (not the latest) as baseline ensures commits merged into `develop` while the latest tag was being created are still captured as "new" and get labeled.
+   - If fewer than 2 semver tags exist (only the latest, or none), fall back to the "no semver tag exists" rule below (merge-base `main`/`develop`).
    - Store: tag name, creation date, and commit SHA it points to
 
 4. **Get baseline commit SHA:**
@@ -219,6 +221,7 @@ Bootstrap baseline from latest tag created on that component repo:
 - ❌ Don't filter tags before sorting (you might miss the latest)
 - ❌ Don't use commit date when annotated tag has tagger date
 - ❌ Don't include baseline commit in the range (use `..` not `...`)
+- ❌ Don't select the latest tag itself as baseline — it would miss commits folded into it during tagging
 
 **Debug output (print this for validation):**
 ```
@@ -227,7 +230,8 @@ Tag selection for {repo}:
     2.3.0 (created: 2026-07-22, SHA: abc1234)
     2.2.0 (created: 2026-04-23, SHA: def5678)
     2.1.0 (created: 2026-01-15, SHA: ghi9012)
-  Selected: 2.3.0 (latest by creation date)
+  Latest tag (skipped, not used as baseline): 2.3.0
+  Selected baseline: 2.2.0 (tag immediately before the latest)
 ```
 
 If no semver tag exists:
@@ -323,7 +327,7 @@ For each repo:
 1. Resolve baseline marker — core-nw (`rdkcentral`) repos vs GDCS
    (`rdk-gdcs`) repos use different rules:
    - Core-nw:
-     - First-run: latest created component tag commit SHA.
+     - First-run: tag immediately before the latest created component tag (its commit SHA) — see Tag Selection Algorithm above.
      - Incremental: `last_processed_commit_sha`.
    - GDCS (per "GDCS (rdk-gdcs) Repos — Branch Comparison" above):
      - `baseline_sha` = tip of the resolved support branch (`{gdcs_support_branch}`
@@ -490,9 +494,9 @@ Repository: {owner/repo}
 
 If first run (baseline from tag):
 ```
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      {tag_name}          ← Example: "2.3.0"
-Tag Created On:    {YYYY-MM-DD}        ← Example: "2026-07-22"
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      {tag_name}          ← Example: "2.2.0" (one before latest "2.3.0")
+Tag Created On:    {YYYY-MM-DD}        ← Example: "2026-04-23"
 Tag Commit SHA:    {8_char_sha}        ← Example: "abc12345"
 ```
 
@@ -559,10 +563,10 @@ After running your scan, explicitly print the detailed report like this:
 ═════════════════════════════════════════════════════════════════
 Repository: rdkcentral/lan-manager-lite
 ─────────────────────────────────────────────────────────────────
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      2.1.0
-Tag Created On:    2026-06-15
-Tag Commit SHA:    abc12345
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      2.2.0
+Tag Created On:    2026-04-23
+Tag Commit SHA:    def56789
 New commits found: 3
 
 Commits (listed individually, including NO-JIRA):
@@ -586,10 +590,10 @@ Option 3: Process the data structure and format it as text in your response.
 ═════════════════════════════════════════════════════════════════
 Repository: rdkcentral/lan-manager-lite
 ─────────────────────────────────────────────────────────────────
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      2.1.0
-Tag Created On:    2026-06-15
-Tag Commit SHA:    abc12345
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      2.2.0
+Tag Created On:    2026-04-23
+Tag Commit SHA:    def56789
 New commits found: 3
 
 Commits (listed individually, including NO-JIRA):
@@ -601,10 +605,10 @@ Commits (listed individually, including NO-JIRA):
 ═════════════════════════════════════════════════════════════════
 Repository: rdkcentral/test-and-diagnostic
 ─────────────────────────────────────────────────────────────────
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      1.5.2
-Tag Created On:    2026-07-01
-Tag Commit SHA:    def56789
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      1.4.8
+Tag Created On:    2026-05-02
+Tag Commit SHA:    ghi90123
 New commits found: 0
 Status: ✓ No new commits (repository up to date)
 ═════════════════════════════════════════════════════════════════
@@ -725,10 +729,10 @@ DETAILED PER-REPOSITORY BREAKDOWN
 ═════════════════════════════════════════════════════════════════
 Repository: rdkcentral/lan-manager-lite
 ─────────────────────────────────────────────────────────────────
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      2.1.0
-Tag Created On:    2026-06-15
-Tag Commit SHA:    abc12345
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      2.2.0
+Tag Created On:    2026-04-23
+Tag Commit SHA:    def56789
 New commits found: 3
 
 Commits (listed individually, including NO-JIRA):
@@ -740,10 +744,10 @@ Commits (listed individually, including NO-JIRA):
 ═════════════════════════════════════════════════════════════════
 Repository: rdkcentral/test-and-diagnostic
 ─────────────────────────────────────────────────────────────────
-Baseline Type:     Latest semver tag (first run)
-Tag Selected:      1.5.2
-Tag Created On:    2026-07-01
-Tag Commit SHA:    def56789
+Baseline Type:     Tag before latest semver tag (first run)
+Tag Selected:      1.4.8
+Tag Created On:    2026-05-02
+Tag Commit SHA:    ghi90123
 New commits found: 0
 Status: ✓ No new commits (repository up to date)
 ═════════════════════════════════════════════════════════════════

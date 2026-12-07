@@ -371,7 +371,11 @@ CATALOG: list[Workflow] = [
             "repo's own GitHub branch (resolved automatically from the Gerrit "
             "branch you specify, via that repo's tag in meta-rdk-broadband), "
             "computes a new tag per repo, updates SRCREV/PKGREV, and syncs "
-            "any linked Gerrit changes under a shared topic."
+            "any linked Gerrit changes under a shared topic. PR discovery "
+            "always reads from develop; an optional source Gerrit branch can "
+            "be given to validate each commit is already present there, "
+            "skipping (and reporting) any that aren't instead of cherry-"
+            "picking them."
         ),
         agent="on-demand-cherry-pick",
         starter_command="Start the on-demand cherry-pick workflow.",
@@ -393,7 +397,7 @@ CATALOG: list[Workflow] = [
             WorkflowArg(
                 name="source_branch",
                 flag="--source-branch",
-                label="Source branch to read PR commits from (optional — default: develop)",
+                label="Source branch (optional — Gerrit branch to confirm commits already landed on before cherry-picking; blank skips this check, PR discovery always reads from develop)",
                 kind="text",
             ),
             WorkflowArg(
@@ -420,11 +424,13 @@ CATALOG: list[Workflow] = [
         label="EB Build (Test Only)",
         description=(
             "Generates a throwaway EB (engineering/test) build for one or more "
-            "Jira tickets: cherry-picks their PRs onto a brand-new GitHub branch "
-            "created from the Gerrit branch's current tip (never reuses an "
-            "existing branch), updates only SRCREV, and votes Code-Review -1 "
-            "with a do-not-merge note on every Gerrit change it pushes — "
-            "nothing it creates can land by accident."
+            "Jira tickets: resolves the existing GitHub branch the Gerrit branch "
+            "you name currently maps to (asks you to pick if more than one "
+            "branch is a candidate), creates a brand-new feature/{tickets} "
+            "branch from it, cherry-picks the tickets' PRs onto it, updates "
+            "SRCREV + branch tracking (generic-srcrev.inc + generic-branch.inc), "
+            "and votes Code-Review -1 with a do-not-merge note on every Gerrit "
+            "change it pushes — nothing it creates can land by accident."
         ),
         agent="eb-build",
         starter_command="Start the EB build workflow.",
@@ -439,20 +445,14 @@ CATALOG: list[Workflow] = [
             WorkflowArg(
                 name="gerrit_branch",
                 flag="--gerrit-branch",
-                label="Gerrit branch to create the new EB GitHub branch from",
+                label="Gerrit branch used to resolve the existing GitHub branch to build the new feature branch from",
                 kind="text",
                 required=True,
             ),
             WorkflowArg(
-                name="source_branch",
-                flag="--source-branch",
-                label="Source branch to read PR commits from (optional — default: develop)",
-                kind="text",
-            ),
-            WorkflowArg(
                 name="topic",
                 flag="--topic",
-                label="Gerrit topic (optional — auto-derived as eb_ticket(s)_branch if blank)",
+                label="Gerrit topic (optional — auto-derived as ticket(s)_branch_eb if blank)",
                 kind="text",
             ),
             _DRY_RUN,
