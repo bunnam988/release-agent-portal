@@ -156,10 +156,26 @@ python3 scripts/jira_rest.py create-issue /path/to/fields.json
 ```
 Store the returned `.key` as `{tracking_ticket_key}`.
 
-**If the call fails with a 400 referencing an unknown/invalid field:** do not guess a
-different field name or ID. Report the exact Jira error, drop only the offending field from
-the payload, and retry once with the remaining fields. If it still fails, stop and show the
-user the exact error — do not keep guessing.
+**If the call fails with a 400 referencing a REQUIRED field we didn't send (e.g.
+`customfield_26257 is required`):** do not guess a value or give up immediately —
+first resolve what the field actually is:
+```bash
+python3 scripts/jira_rest.py get-createmeta RDKB Task --field customfield_26257
+```
+This returns the field's real display name, `required` flag, schema, and
+`allowedValues` (if any) from Jira's own createmeta. Show that to the user and ask
+for the value once. If they provide one, add it to the payload and retry once.
+
+**If the call fails with a 400 referencing an unknown/invalid field we DID send** (not a
+missing-required case): report the exact Jira error, drop only the offending field from
+the payload, and retry once with the remaining fields.
+
+**If, after the single retry above, it still fails (required field has no known value,
+user has none, or the error is otherwise unresolved):** stop — per "Scope of stop" above,
+this means stop *this skill only* and report no ticket was created. Do NOT ask the calling
+orchestrator what to do; `stable2-meta-sync-orchestrator`'s Phase 2 already has a defined
+fallback for exactly this case (report `(none created)` and let Phase 6 ask for a manual
+Gerrit topic instead) — apply it automatically, don't block waiting for user direction.
 
 Print immediately after creation:
 ```

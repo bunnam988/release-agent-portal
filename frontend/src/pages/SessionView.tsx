@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import {
@@ -81,6 +82,11 @@ const PHASE_LABELS: Record<string, string[]> = {
     'Tag + release',
     'SRCREV/PKGREV',
     'Gerrit cherry-pick',
+  ],
+  'eb-build': [
+    'Find PRs',
+    'GitHub cherry-pick',
+    'SRCREV + Gerrit push',
   ],
 }
 
@@ -324,7 +330,23 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
   return <code className={className}>{children}</code>
 }
 
-const markdownComponents = { code: MarkdownCode }
+// GFM pipe tables (every stage's PR/repo/component listings -- main-tagging,
+// full stable2 release, on-demand cherry-pick -- all print these as plain
+// markdown tables, see AGENTS.md's output-format-consistency rule) need
+// remark-gfm (below) just to parse as a table at all; this override then
+// reuses the same .result-table styling/wrap already used by the
+// Status/Summary/Table/Details result-block renderer, so every table reads
+// consistently regardless of which code path produced it.
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  return (
+    <div className="result-table-wrap">
+      <table className="result-table">{children}</table>
+    </div>
+  )
+}
+
+const markdownComponents = { code: MarkdownCode, table: MarkdownTable }
+const markdownPlugins = [remarkGfm]
 
 // A single tool call's command + real output, collapsed by default (long
 // command output would otherwise dominate the log) -- click to expand.
@@ -1281,7 +1303,7 @@ export default function SessionView() {
           <div className="result-structured">
             {cleanedBefore && (
               <div className="result-text result-text-before">
-                <ReactMarkdown components={markdownComponents}>{cleanedBefore}</ReactMarkdown>
+                <ReactMarkdown components={markdownComponents} remarkPlugins={markdownPlugins}>{cleanedBefore}</ReactMarkdown>
               </div>
             )}
             {(() => {
@@ -1335,12 +1357,12 @@ export default function SessionView() {
             {introBanner && <IntroBannerCard banner={introBanner} />}
             {introBannerBody && (
               <div className="result-text">
-                <ReactMarkdown components={markdownComponents}>{introBannerBody}</ReactMarkdown>
+                <ReactMarkdown components={markdownComponents} remarkPlugins={markdownPlugins}>{introBannerBody}</ReactMarkdown>
               </div>
             )}
             {!introBanner && currentBody && (
               <div className="result-text">
-                <ReactMarkdown components={markdownComponents}>{currentBody}</ReactMarkdown>
+                <ReactMarkdown components={markdownComponents} remarkPlugins={markdownPlugins}>{currentBody}</ReactMarkdown>
               </div>
             )}
             {upcomingPhase ? (
@@ -1357,7 +1379,7 @@ export default function SessionView() {
         ) : (
           <div className="result-text">
             {finalText ? (
-              <ReactMarkdown components={markdownComponents}>{extractBoxBanners(finalText).stripped}</ReactMarkdown>
+              <ReactMarkdown components={markdownComponents} remarkPlugins={markdownPlugins}>{extractBoxBanners(finalText).stripped}</ReactMarkdown>
             ) : busy ? (
               <span className="typing-indicator">
                 Working <span /> <span /> <span />
@@ -1413,9 +1435,18 @@ export default function SessionView() {
                 </div>
               )
             }
+            // Every stage's intermediate reports (e.g. track-for-stable2's own
+            // "PHASE N — Detailed Scan Results" tables) only ever live here --
+            // by the time a LATER phase/message streams in, this text is no
+            // longer `finalText` and never gets promoted into the structured
+            // Result card above. Render it the same way (markdown + GFM
+            // tables) instead of a raw text dump, so it's never just a wall
+            // of plain-text activity log regardless of which phase it's from.
             return (
-              <div className="log-line" key={id}>
-                {part.text}
+              <div className="log-line result-text" key={id}>
+                <ReactMarkdown components={markdownComponents} remarkPlugins={markdownPlugins}>
+                  {part.text}
+                </ReactMarkdown>
               </div>
             )
           })}

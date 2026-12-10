@@ -35,9 +35,10 @@ export default function Documentation() {
           text.
         </p>
         <p>
-          The <strong>Common workflows</strong> section on the Dashboard covers the three real use cases most people
-          need: the biweekly Main Tagging scan, the full stable2 release pipeline, and On-Demand Cherry-Pick for a
-          single hotfix ticket. Everything under <strong>Individual skills</strong> is one step of that same
+          The <strong>Common workflows</strong> section on the Dashboard covers the real use cases most people
+          need: the biweekly Main Tagging scan, the full stable2 release pipeline, On-Demand Cherry-Pick for a
+          single hotfix ticket, and EB Build for a disposable test build of a ticket before committing to a release.
+          Everything under <strong>Individual skills</strong> is one step of that same
           pipeline, useful for re-running or debugging a single stage without redoing the whole thing.
         </p>
         <p>

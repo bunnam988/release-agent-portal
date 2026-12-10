@@ -176,7 +176,7 @@ def should_exclude_key(key):
     return key.startswith("CATR-")
 
 
-def get_develop_prs(root_key):
+def get_develop_prs(root_key, base_branch="develop"):
     """
     BFS traversal from root_key. Follows subtasks and dependency links
     unconditionally and collects PRs from every ticket reached (root, bug
@@ -185,8 +185,13 @@ def get_develop_prs(root_key):
     changes are never found on one side (Gerrit) but missed on the other
     (GitHub) just because of that ticket's issue type.
 
+    `base_branch` defaults to "develop" for every existing caller (this
+    skill, the stable2 pipeline). on-demand-cherry-pick.md is the only
+    caller that may override it via --base-branch, when the user supplies
+    --source-branch for that run.
+
     Returns:
-        Sorted list of PR dicts (merged, develop branch only), deduplicated by URL.
+        Sorted list of PR dicts (merged, base_branch only), deduplicated by URL.
     """
     # visited: key -> (issue_id, how_reached)
     visited = {}
@@ -252,7 +257,7 @@ def get_develop_prs(root_key):
                     seen_urls[url] = {**pr, "ticket": key, "how": how}
 
     return sorted(
-        [p for p in seen_urls.values() if p["base"] == "develop"],
+        [p for p in seen_urls.values() if p["base"] == base_branch],
         key=lambda x: x["ticket"],
     )
 
@@ -264,16 +269,24 @@ def get_develop_prs(root_key):
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python3 fetch_prs.py <TICKET-KEY>", file=sys.stderr)
+        print("Usage: python3 fetch_prs.py <TICKET-KEY> [--base-branch BRANCH]", file=sys.stderr)
         sys.exit(1)
 
     root_key = sys.argv[1].upper()
-    print(f"Fetching merged develop PRs for {root_key}...\n")
+    base_branch = "develop"
+    if "--base-branch" in sys.argv:
+        idx = sys.argv.index("--base-branch")
+        if idx + 1 >= len(sys.argv):
+            print("ERROR: --base-branch requires a value", file=sys.stderr)
+            sys.exit(1)
+        base_branch = sys.argv[idx + 1]
 
-    prs = get_develop_prs(root_key)
+    print(f"Fetching merged {base_branch} PRs for {root_key}...\n")
+
+    prs = get_develop_prs(root_key, base_branch=base_branch)
 
     if not prs:
-        print("No merged PRs found for develop branch.")
+        print(f"No merged PRs found for {base_branch} branch.")
         return
 
     # Print table
@@ -297,7 +310,7 @@ def main():
             f"{title:<{col_title}}  {p['url']}"
         )
 
-    print(f"\nTotal: {len(prs)} merged PR(s) to develop")
+    print(f"\nTotal: {len(prs)} merged PR(s) to {base_branch}")
 
 
 if __name__ == "__main__":

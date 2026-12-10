@@ -22,6 +22,7 @@ Usage:
     python3 jira_rest.py add-link <FROM_KEY> <TO_KEY> <LINK_TYPE> [--direction outward|inward]
     python3 jira_rest.py create-issue <json-fields-file-or-'-' for stdin>
     python3 jira_rest.py update-issue <KEY> <json-fields-file-or-'-' for stdin>
+    python3 jira_rest.py get-createmeta <PROJECT_KEY> <ISSUE_TYPE_NAME> [--field customfield_NNNNN]
 
 All subcommands print a single JSON document to stdout on success (an
 issue list for `search`, an issue object for `get-issue`, {"ok": true} for
@@ -246,6 +247,34 @@ def cmd_update_issue(key, fields_source):
     print(json.dumps({"ok": True}))
 
 
+def cmd_get_createmeta(project_key, issue_type, field):
+    # Resolves an unknown required customfield_NNNNN (e.g. from a create-issue
+    # 400 error) to its real display name/schema/allowedValues, instead of a
+    # caller having to guess it -- see stable2-release-tracking-ticket's Step 4.
+    url = (
+        f"{JIRA_BASE}/issue/createmeta?projectKeys={project_key}"
+        f"&issuetypeNames={_urlencode(issue_type)}&expand=projects.issuetypes.fields"
+    )
+    status, data = _curl_json("GET", url)
+    if status != 200 or not isinstance(data, dict):
+        _fail(f"Could not fetch createmeta for {project_key}/{issue_type} (HTTP {status}): {data}", status)
+    projects = data.get("projects") or []
+    if not projects:
+        _fail(f"No project {project_key!r} found in createmeta response (check project key/permissions)")
+    issue_types = projects[0].get("issuetypes") or []
+    matching = next((it for it in issue_types if it.get("name") == issue_type), None)
+    if not matching:
+        _fail(f"No issue type {issue_type!r} found for project {project_key!r} in createmeta response")
+    fields = matching.get("fields") or {}
+    if field:
+        info = fields.get(field)
+        if info is None:
+            _fail(f"Field {field!r} not found in createmeta fields for {project_key}/{issue_type}")
+        print(json.dumps({field: info}))
+    else:
+        print(json.dumps(fields))
+
+
 def _urlencode(s):
     from urllib.parse import quote
 
@@ -295,6 +324,11 @@ def main():
     ui.add_argument("key")
     ui.add_argument("fields_source", help="path to a JSON file with issue fields, or '-' for stdin")
 
+    gm = sub.add_parser("get-createmeta")
+    gm.add_argument("project_key")
+    gm.add_argument("issue_type")
+    gm.add_argument("--field", default="", help="e.g. customfield_26257 -- filter output to just this field's name/required/schema/allowedValues")
+
     args = p.parse_args()
 
     if args.command == "search":
@@ -313,6 +347,8 @@ def main():
         cmd_create_issue(args.fields_source)
     elif args.command == "update-issue":
         cmd_update_issue(args.key, args.fields_source)
+    elif args.command == "get-createmeta":
+        cmd_get_createmeta(args.project_key, args.issue_type, args.field)
 
 
 if __name__ == "__main__":

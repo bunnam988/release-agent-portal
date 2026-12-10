@@ -1,9 +1,9 @@
 ---
 name: on-demand-cherry-pick
-description: "On-demand cherry-pick for one or more Jira tickets to any target branch, across both core-nw (rdkcentral) and Mesh Components (rdk-gdcs) repos in the same run -- GitHub identity switches automatically per repo's org. Finds merged GitHub PRs to develop for all given tickets, cherry-picks them (batched per repo) to a GitHub branch resolved automatically per repo (core-nw: from the user-supplied Gerrit branch via that repo's tag in meta-rdk-broadband's pkgrev.inc; Mesh: from that repo's commit in meta-rdk-comcast-broadband's SRCREV), computes a hotfix tag and GitHub release per repo for core-nw repos only (Mesh repos never get a tag/release), updates SRCREV/PKGREV in meta-rdk-broadband for core-nw and SRCREV-only in meta-rdk-comcast-broadband for Mesh (same Gerrit branch), and cherry-picks/squashes any Jira-linked Gerrit changes for all tickets to that same Gerrit branch (core-nw/Gerrit only) — everything pushed under one shared Gerrit topic. Fully independent of the stable2 pipeline: uses its own workspace and its own artifact files, never the shared ones. Supports --dry-run and --test-repo."
+description: "On-demand cherry-pick for one or more Jira tickets to any target branch, across both core-nw (rdkcentral) and Mesh Components (rdk-gdcs) repos in the same run -- GitHub identity switches automatically per repo's org. Finds merged GitHub PRs to develop for all given tickets (always develop, regardless of --source-branch). If --source-branch <gerrit-branch-name> is given, resolves the GitHub branch that Gerrit branch maps to and only keeps commits already present there, skipping (never cherry-picking) any that aren't, with a clear per-commit report. Cherry-picks the surviving commits (batched per repo) to a GitHub branch resolved automatically per repo from the TARGET Gerrit branch (core-nw: from that repo's tag in meta-rdk-broadband's pkgrev.inc; Mesh: from that repo's commit in meta-rdk-comcast-broadband's SRCREV), computes a hotfix tag and GitHub release per repo for core-nw repos only (Mesh repos never get a tag/release), updates SRCREV/PKGREV in meta-rdk-broadband for core-nw and SRCREV-only in meta-rdk-comcast-broadband for Mesh (same target Gerrit branch), and cherry-picks/squashes any Jira-linked Gerrit changes for all tickets to that same Gerrit branch (core-nw/Gerrit only) — everything pushed under one shared Gerrit topic. Fully independent of the stable2 pipeline: uses its own workspace and its own artifact files, never the shared ones. Supports --dry-run and --test-repo."
 mode: primary
 license: Comcast
-argument-hint: "Required: '--tickets <KEY[,KEY...]>' one or more Jira tickets (comma-separated), '--gerrit-branch <name>' target Gerrit branch. GitHub branch is NOT a user input — it's resolved automatically per repo from the Gerrit branch (see 'Resolve GitHub Branch' below). Tag names are computed per repo during the run and confirmed/overridden interactively — not provided upfront. Optional: '--topic <name>' shared Gerrit topic (auto-derived as '{tickets joined by _}_{gerrit-branch}' when omitted — see 'Topic' below), '--dry-run', '--test-repo', '--gerrit-host <host>', '--gerrit-repo <path>' to override the matching config.yaml values for this run only."
+argument-hint: "Required: '--tickets <KEY[,KEY...]>' one or more Jira tickets (comma-separated), '--gerrit-branch <name>' target Gerrit branch. GitHub branch is NOT a user input — it's resolved automatically per repo from the Gerrit branch (see 'Resolve GitHub Branch' below). Tag names are computed per repo during the run and confirmed/overridden interactively — not provided upfront. Optional: '--source-branch <gerrit-branch-name>' a Gerrit branch used ONLY to validate that each develop-discovered commit is already present on the GitHub branch it resolves to (missing commits are skipped and reported, never cherry-picked) — PR discovery itself always reads from develop regardless of this flag; when omitted, no validation gate runs at all. '--topic <name>' shared Gerrit topic (auto-derived as '{tickets joined by _}_{gerrit-branch}' when omitted — see 'Topic' below), '--dry-run', '--test-repo', '--gerrit-host <host>', '--gerrit-repo <path>' to override the matching config.yaml values for this run only."
 metadata:
   author: release-agent
   source: local
@@ -18,25 +18,37 @@ are needed *right now*, independent of the biweekly/stable2 pipelines,
 batched so multiple tickets touching the same repo only get cherry-picked,
 tagged, and pushed once:
 
-1. Find every GitHub PR merged to `develop` for **each** given ticket
-   (reuses `jira-pr-lookup`'s discovery logic per ticket, merges results
-   by repo, never writes its shared `pr_list.yaml` — see Isolation below)
-2. For each repo in that merged list, **resolve its GitHub branch
-   automatically** from the **Gerrit branch the user names** — find that
-   repo's current tag in meta-rdk-broadband's `pkgrev.inc` on that Gerrit
-   branch, then find which GitHub branch currently points at that tag
-   (see Resolve GitHub Branch below). The user never provides a GitHub
-   branch directly.
-3. Cherry-pick all of those commits, batched per repo, to each repo's own
+1. Find every GitHub PR merged to `develop` (**always `develop`,
+   regardless of whether `--source-branch` is passed** — see point 2
+   below for what that flag actually does) for **each** given ticket
+   (reuses `jira-pr-lookup`'s discovery logic per ticket via
+   `fetch_prs.py --base-branch develop`, merges results by repo, never
+   writes its shared `pr_list.yaml` — see Isolation below)
+2. **If `--source-branch <gerrit-branch-name>` is given**, resolve the
+   GitHub branch that Gerrit branch currently maps to (same mechanism as
+   step 3 below, just against that branch instead of the target
+   `{gerrit_branch}`) and drop any commit from step 1's list that isn't
+   already present (ancestor) on it — reported clearly with commit ID,
+   ticket, and resolved source branch, never attempted (see "Source
+   Branch Validation" below). **If omitted, skip this step entirely** —
+   every commit from step 1 goes straight into the plan, unchanged from
+   how this workflow always worked.
+3. For each repo in that (possibly filtered) merged list, **resolve its
+   GitHub branch automatically** from the **target Gerrit branch the user
+   names** — find that repo's current tag in meta-rdk-broadband's
+   `pkgrev.inc` on that Gerrit branch, then find which GitHub branch
+   currently points at that tag (see Resolve GitHub Branch below). The
+   user never provides a GitHub branch directly.
+4. Cherry-pick all of those commits, batched per repo, to each repo's own
    resolved GitHub branch
-4. For each repo that got new commits, **compute** a hotfix tag from that
+5. For each repo that got new commits, **compute** a hotfix tag from that
    repo's own latest stable2 tag (see Tag Naming below) — confirmed or
    overridden by the user per repo, never assumed
-5. Resolve each repo's new tag's SHA, update `generic-srcrev.inc` /
+6. Resolve each repo's new tag's SHA, update `generic-srcrev.inc` /
    `generic-pkgrev.inc` in the **same dedicated, isolated** local
-   `meta-rdk-broadband` clone used in step 2, on that **same Gerrit
+   `meta-rdk-broadband` clone used in step 3, on that **same Gerrit
    branch**, and push that one combined change to Gerrit directly
-6. Find any Jira-linked Gerrit changes for **all** given tickets (reuses
+7. Find any Jira-linked Gerrit changes for **all** given tickets (reuses
    `gerrit-cherrypick-squash`'s dependency traversal + `rdkjenkins03`
    MERGED-comment scan, invoked completely unmodified — it already
    accepts multiple ticket keys) and cherry-pick/squash them onto that
@@ -574,6 +586,123 @@ any step below that touches `github.com`.
    resolved/created branch and, after Phase 2's cherry-pick, a new tip
    commit that Phase 4B writes back into `{srcrev_var}`.
 
+## Gerrit Change Guard — Repos With an Unmerged Prior On-Demand Change
+
+**Purpose:** a PR already cherry-picked to GitHub by an earlier on-demand
+run is only half-landed until its matching meta-layer Gerrit change (Phase
+4A/4B) actually merges. If a new run touches the same repo again before
+that happens, pushing another SRCREV/PKGREV update on top would stack a
+second open Gerrit change on a value the first one hasn't landed yet. Never
+do that — hold the repo back until the earlier change merges.
+
+Run this check for **every repo** in the merged commit list (core-nw and
+Mesh together), right after "Resolve each repo's GitHub branch" and
+**before** the combined plan is printed (see "Before Starting" step 4b
+below) — a blocked repo must never even appear as actionable in that plan.
+
+1. Query Gerrit for this workflow's own OPEN (not merged, not abandoned)
+   changes on the repo's target meta-layer project/branch — core-nw uses
+   `{gerrit_repo}`/`{gerrit_branch}`, Mesh uses `{mesh_gerrit_repo}`/
+   `{mesh_gerrit_branch}`. Every change this workflow ever pushes (Phase
+   4A/4B) starts its commit message with the fixed, identifiable prefix
+   `on-demand cherry-pick` — use that as the search anchor, same
+   HTTPS/`~/.netrc` auth convention `gerrit-cherrypick-squash` already uses:
+   ```bash
+   curl -s -u <gerrit_user>:<gerrit_pass> \
+     "https://{gerrit_host}/a/changes/?q=project:{gerrit_repo}+branch:{gerrit_branch}+status:open+message:%22on-demand+cherry-pick%22"
+   ```
+2. For each open change returned, fetch its current revision's changed
+   files and check whether it touches this specific repo's component —
+   core-nw: a `SRCREV_pn-{component}` or PKGREV entry line for this repo's
+   component inside `{srcrev_file}`/`{pkgrev_file}`; Mesh: this repo's own
+   `{srcrev_var}` line inside `{mesh_srcrev_file}`. A change that touches
+   the file but only other repos' lines does NOT block this repo.
+   ```bash
+   curl -s -u <gerrit_user>:<gerrit_pass> \
+     "https://{gerrit_host}/a/changes/{change_id}/revisions/current/files"
+   ```
+3. **If any match is found:** this repo is BLOCKED for this entire run —
+   exclude it from Phase 2 (GitHub cherry-pick), Phase 3 (tag/release),
+   and Phase 4A/4B (meta-layer push) entirely, even though Phase 1 found
+   new PR commits for it. Report it clearly and do not ask the user to
+   override it:
+   ```text
+   {repo}: BLOCKED — Gerrit change {change_number} ({gerrit_host}/c/{gerrit_repo}/+/{change_number})
+   from an earlier on-demand cherry-pick is still open on {gerrit_branch} and touches this repo's
+   SRCREV/PKGREV entry. Re-run this ticket/repo after that change merges.
+   ```
+4. **If no match:** the repo proceeds normally into the plan.
+## Source Branch Validation — Optional Commit-Presence Gate
+
+**Only runs when the user passes `--source-branch <gerrit-branch-name>`.**
+If it's omitted, skip this whole section entirely — PR discovery already
+read from `develop` directly in "Before Starting" step 3, and every
+discovered commit goes straight into the cherry-pick plan unfiltered,
+exactly as before this feature existed.
+
+**Purpose:** `--source-branch` here is a **Gerrit branch name**, not a
+GitHub branch and not an alternate place to read PRs from. PR discovery
+(`fetch_prs.py --base-branch develop`) **always** reads from `develop`,
+with or without `--source-branch` — that never changes. What
+`--source-branch` controls is a gate applied *after* discovery: resolve
+the GitHub branch that Gerrit branch currently maps to (same mechanism as
+`{gerrit_branch}`'s own resolution), then only allow a commit into the
+cherry-pick plan if it's actually already present on that resolved branch.
+This catches tickets whose `develop` PR hasn't actually propagated to the
+intermediate branch yet — cherry-picking it straight to the target would
+skip whatever validation/soak that intermediate branch represents.
+
+1. **Resolve `{source_github_branch}` per repo**, using the exact same
+   tag/commit → tip-match/containment-scan procedure as "Resolve GitHub
+   Branch" (core-nw) / "Resolve GitHub Branch — rdk-gdcs (Mesh) Repos"
+   above, with `{source_branch}` in place of `{gerrit_branch}` as the
+   Gerrit ref to read the tag/commit from. **Do not reuse the already-
+   checked-out `{gerrit_branch}` clone's working tree for this** — read
+   the file at the `{source_branch}` ref directly without checking it out,
+   so the target-branch clone's own checkout is never disturbed:
+   ```bash
+   git show origin/{source_branch}:{pkgrev_file}       # core-nw, from .on-demand-cherry-pick/meta-rdk-broadband
+   git show origin/{source_branch}:{mesh_srcrev_file}  # Mesh, from .on-demand-cherry-pick/meta-rdk-comcast-broadband
+   ```
+   Same ambiguity rule applies: if more than one GitHub branch is a tip/
+   containment candidate, list them and ask the user which one is
+   `{source_github_branch}` — do not guess.
+2. **For every commit** in Phase 1's merged commit list (per repo), verify
+   it's present on `{source_github_branch}` — same shallow-fetch +
+   ancestor-check pattern `stable2-github-release-tagger`'s Step 3b uses:
+   ```bash
+   git clone --filter=blob:none --no-checkout https://github.com/{owner_repo}.git <tmp-dir>  # or reuse an existing shallow clone for this repo
+   cd <tmp-dir>
+   git fetch origin {source_github_branch} --quiet
+   git cat-file -e {commit_sha} 2>/dev/null || git fetch origin {commit_sha} --depth 1 --quiet
+   git merge-base --is-ancestor {commit_sha} origin/{source_github_branch}
+   ```
+   Exit code `0` = present (ancestor of `{source_github_branch}`).
+   Non-zero = missing.
+3. **If present:** keep the commit in this repo's cherry-pick list
+   unchanged. `{source_github_branch}` was only a gate — the commit still
+   gets cherry-picked from wherever it already is in git history onto
+   `{repo_github_branch}` (resolved from `{gerrit_branch}`, the *target*),
+   exactly like every other commit; `{source_branch}` is never itself a
+   cherry-pick destination.
+4. **If missing:** drop just that one commit from this repo's cherry-pick
+   list — never the whole repo or the whole ticket — and report it
+   clearly, with the commit ID, ticket, and resolved source branch:
+   ```text
+   SKIPPED (not on source branch): {repo} — commit {short_sha} (ticket {ticket}) not found on
+   {source_github_branch} (resolved from --source-branch {source_branch}). Not cherry-picked.
+   ```
+   Do **not** attempt the cherry-pick for that commit under any
+   circumstance, and do not ask the user whether to proceed anyway — this
+   is a hard skip, same severity as the Gerrit Change Guard's block.
+5. **If every commit for a repo is skipped this way**, drop the repo from
+   the plan entirely (same as zero PRs found for it) and report why,
+   rather than entering Phase 2 with an empty commit list for it.
+6. Carry the filtered per-repo commit lists forward into "Before Starting"
+   step 5's printed plan and into Phase 1/2 below — the plan the user
+   confirms must already reflect every skip from this gate, never surface
+   them as a surprise after confirmation.
+
 ## Critical Constraints — Read First
 
 - **Two required inputs**: one or more Jira tickets (comma-separated) and
@@ -583,8 +712,29 @@ any step below that touches `github.com`.
   (see Tag Naming) and confirmed interactively. If either of the two
   required inputs is missing from the invocation, ask for it before doing
   anything else.
+- **Source branch is optional, and is a Gerrit branch name, not a GitHub
+  branch or an alternate PR-discovery source.** PR discovery
+  (`fetch_prs.py --base-branch develop`) **always** reads from `develop`
+  — `--source-branch` never changes that. What it controls instead is an
+  optional validation gate applied *after* discovery: resolve the GitHub
+  branch `--source-branch <name>` maps to, then only keep commits already
+  present (ancestor) on it — anything missing is skipped and reported,
+  never cherry-picked (see **Source Branch Validation** above). If
+  omitted entirely, no gate runs and every discovered commit proceeds
+  unfiltered — this is the unmodified, original behavior. Never ask for
+  this flag; it's purely optional. It has no effect on how
+  `{repo_github_branch}` (the cherry-pick *target*, resolved from
+  `{gerrit_branch}`) is determined — that stays exactly as described in
+  Resolve GitHub Branch.
 - **Gerrit topic is optional** — see the dedicated "Topic" bullet below
   for the exact derivation rule when `--topic` is omitted.
+- **Never stack a new change on an unmerged prior one.** Before any repo
+  enters the plan, run the **Gerrit Change Guard** above — a repo whose
+  earlier on-demand cherry-pick already has an open (not yet merged)
+  SRCREV/PKGREV Gerrit change is BLOCKED entirely for this run (no GitHub
+  cherry-pick, no tag, no new meta-layer push for that repo) until that
+  change merges. This is a hard rule, not something to ask the user to
+  override.
 - **Batch by repo, not by ticket.** If two tickets both touch
   `rdkcentral/utopia`, cherry-pick both tickets' commits to `utopia` in
   one pass, create exactly one new tag for `utopia`, do exactly one
@@ -667,7 +817,8 @@ any step below that touches `github.com`.
    any `gh pr view` enrichment. This is a one-time step for the whole run,
    not per repo.
 2. **Parse arguments.** Expect `--tickets`, `--gerrit-branch`, and the
-   optional `--topic`, plus optional `--dry-run` / `--test-repo`.
+   optional `--source-branch` / `--topic`, plus optional `--dry-run` /
+   `--test-repo`.
    `--tickets` may be a single key or a comma-separated list. For either
    of the two required values missing from the invocation, ask for it
    directly, one at a time:
@@ -679,9 +830,17 @@ any step below that touches `github.com`.
    **not** ask for a GitHub branch — see Resolve GitHub Branch above. Do
    **not** ask for a topic either way: if `--topic <name>` was passed, use
    it as given; otherwise auto-derive it as `{tickets joined by _}_{gerrit_branch}`
-   (see "Topic" in Critical Constraints above).
+   (see "Topic" in Critical Constraints above). Resolve `{source_branch}`
+   from `--source-branch <name>` if passed — this is a **Gerrit branch**
+   name used only for the optional validation gate in "Source Branch
+   Validation" below, never passed to `fetch_prs.py`. If omitted, no gate
+   runs at all — never ask for this one either. Print the resolved value
+   when passed: `Using source branch for validation: {source_branch}`
+   (print nothing about it at all when omitted).
 3. **Run discovery for the plan** (read-only, no confirmation needed yet):
-   - For **each** ticket, run `jira-pr-lookup`'s traversal, then merge the
+   - For **each** ticket, run `jira-pr-lookup`'s traversal
+     (`fetch_prs.py <TICKET-KEY> --base-branch develop` — **always
+     `develop`, regardless of `--source-branch`**), then merge the
      resulting PR/commit lists by repo, deduplicating by commit SHA (the
      same commit could surface from two tickets if they're linked). This
      includes the merge-commit-SHA enrichment (`gh pr view ... --json
@@ -701,6 +860,17 @@ any step below that touches `github.com`.
 4. **Resolve each repo's GitHub branch**: core-nw repos use the Resolve
    GitHub Branch section above; Mesh repos use Resolve GitHub Branch —
    rdk-gdcs (Mesh) Repos instead — using the two per-org lists from step 3.
+4b. **Run the Gerrit Change Guard** (see that section above) for every
+   repo resolved in step 4. Drop any BLOCKED repo from the scope that
+   reaches step 5's plan entirely, but still report it explicitly rather
+   than silently omitting it.
+4c. **If `--source-branch` was passed, run Source Branch Validation** (see
+   that section above) against step 3's merged commit list, for every repo
+   still in scope after step 4b. Drop any individual commit (and, if that
+   empties a repo, the whole repo) that isn't present on the resolved
+   `{source_github_branch}` — report every skip explicitly. **If
+   `--source-branch` was not passed, skip this step entirely** — nothing
+   is filtered.
 5. **Print ONE combined plan covering the cherry-pick scope, then ask
    once** (tag names are NOT decided yet — that happens per repo in Phase
    3):
@@ -725,6 +895,12 @@ CORE-NW CHERRY-PICK ({github_org} — identity: {default_gh_user}; branch resolv
 MESH CHERRY-PICK ({mesh_github_org} — identity: {GH_MESH_USER}; branch resolved per repo from meta-rdk-comcast-broadband's SRCREV, no tag)
    rdk-gdcs/mesh-agent  → branch {repo_github_branch}   1 commit(s): PR#45 [{ticket1}]
    (or: "No Mesh repos in scope for these tickets")
+
+SOURCE BRANCH VALIDATION (only shown when --source-branch was passed)
+   Validated against: {source_branch} (resolved per repo, see below)
+   rdkcentral/utopia    → resolved {source_github_branch}; both commits present, none skipped
+   rdkcentral/ccsp-wifi → resolved {source_github_branch}; SKIPPED commit {short_sha} (ticket {ticket1}) — not found on {source_github_branch}
+   (or: "--source-branch not provided — no validation gate applied")
 
 GERRIT — {tickets joined}'s linked Gerrit changes → {gerrit_branch} (core-nw only)
    {project}: change {NNNNN}
@@ -751,8 +927,10 @@ inline during Phase 3.
 ## PHASE 1: Find GitHub PRs (discovery — already run above)
 
 Reuse the merged, deduplicated, per-repo commit list gathered in "Before
-Starting" step 3 (already split into core-nw and Mesh repo groups), and
-the per-repo resolved GitHub branches from step 4. Do not re-run either.
+Starting" step 3 (always from `develop`, already split into core-nw and
+Mesh repo groups), **further filtered by step 4c's Source Branch
+Validation if `--source-branch` was passed**, and the per-repo resolved
+GitHub branches from step 4. Do not re-run any of these.
 If discovery produced zero PRs across all tickets, note that clearly and
 skip Phases 2–4 for the GitHub side, proceeding straight to Phase 5 for
 the Gerrit side only (tickets can be Gerrit-only).
@@ -766,6 +944,7 @@ Results:
   PRs found: {M} ({core-nw count} core-nw, {mesh count} Mesh)
   Repos in scope: {N} ({core-nw count} core-nw, {mesh count} Mesh)
   Tickets with no merged PR: {comma-separated list, or "none"}
+  Commits skipped by source-branch validation: {K} (0 if --source-branch not passed)
 ```
 
 ---
@@ -800,11 +979,14 @@ checking out `{repo_github_branch}` (never creating it — it must already
 exist, since it was resolved from a live tag), cherry-picking with `-x`,
 conflict auto-resolution, and pushing.
 
-**Commit title must stay exactly as it was on `develop`.** Never pass
-`-e`/`--edit` and never reword the message when resolving conflicts —
-always continue with `--continue --no-edit`. The cherry-picked commit's
-title on the target branch must be identical to its title on `develop`
-for every repo, regardless of which Gerrit/GitHub branch it lands on.
+**Commit title must stay exactly as it was on `develop`** (where every
+commit in this plan was originally discovered — see Phase 1; note this is
+unrelated to the `--source-branch` validation-gate flag, which never
+changes where commits come from). Never pass `-e`/`--edit` and never
+reword the message when resolving conflicts — always continue with
+`--continue --no-edit`. The cherry-picked commit's title on the target
+branch must be identical to its title on `develop` for every repo,
+regardless of which Gerrit/GitHub branch it lands on.
 
 Print the script's own final report. Only repos with at least one
 succeeded commit and no `repo_error` carry forward — core-nw repos into
@@ -1124,6 +1306,11 @@ touched)
 
 Before declaring done, confirm:
 - [ ] Both required inputs (tickets, Gerrit branch) were collected before the cherry-pick plan was printed — the topic was never asked for; it was either taken from `--topic` as given or auto-derived as `{tickets joined by _}_{gerrit_branch}`
+- [ ] `--source-branch` was never asked for and was never passed to `fetch_prs.py` — Phase 1 PR discovery (`fetch_prs.py --base-branch develop`) always reads from `develop` regardless of whether `--source-branch` was given
+- [ ] If `--source-branch` was given, it was resolved to a GitHub branch the same way `{gerrit_branch}` is, then used ONLY to check commit presence (ancestor check) — any commit not present there was skipped and reported (repo, commit ID, ticket, resolved source branch), never cherry-picked; a repo left with zero commits after this filtering was dropped from the plan entirely, not silently cherry-picked anyway
+- [ ] If `--source-branch` was omitted, no validation gate ran at all and every discovered commit proceeded unfiltered — confirming the no-source-branch path is byte-for-byte the original, unmodified workflow
+- [ ] Every source-branch skip was reflected in the printed plan the user confirmed, never surfaced as a surprise afterward
+- [ ] The Gerrit Change Guard ran for every repo before the plan was printed — any repo with an unmerged prior on-demand SRCREV/PKGREV change was reported as BLOCKED and excluded from Phase 2 onward, not silently dropped or pushed on top of anyway
 - [ ] Every repo found was correctly classified as core-nw or Mesh (owner matched against `config/config.yaml`'s vs `config/mesh_components.yaml`'s `github_org`, never hardcoded), and the GitHub identity was switched to match before any `gh`/`git` call touching that repo — verified via `gh auth status`, not assumed
 - [ ] The default (core-nw) GitHub identity recorded at the start was restored before the Final Summary was printed, even if the run stopped early or a repo failed
 - [ ] GitHub branch for core-nw repos was never asked for — it was resolved per repo from the Gerrit branch's `pkgrev.inc` tag, falling back to asking only when resolution genuinely failed for a specific repo (missing component, tag not on GitHub, or orphan tag unreachable from any branch)

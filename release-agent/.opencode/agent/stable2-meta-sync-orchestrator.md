@@ -312,10 +312,13 @@ starting from Phase 3+ and Phase 1 never ran), warn and ask before creating a ti
 links, exactly as `stable2-release-tracking-ticket`'s own SKILL.md specifies.
 
 **If the user declines at any of that skill's confirmation prompts (empty-links warning, or
-the final "Create this tracking ticket...?" prompt), or `release_session.yaml` is missing
-entirely:** treat this as "no tracking ticket created" for this run — do NOT abort the
-orchestrator. Continue straight to the Phase 2 completion print below with
-`{tracking_ticket_key}` reported as `(none created)`, then still ask to proceed to Phase 3.
+the final "Create this tracking ticket...?" prompt), `release_session.yaml` is missing
+entirely, or the ticket-creation API call itself fails and can't be resolved (e.g. an
+unresolvable required custom field after `stable2-release-tracking-ticket`'s own
+createmeta-lookup + one retry):** treat this as "no tracking ticket created" for this run —
+do NOT abort the orchestrator and do NOT stop to ask the user how to proceed. Continue
+straight to the Phase 2 completion print below with `{tracking_ticket_key}` reported as
+`(none created)`, then still ask to proceed to Phase 3.
 Phase 6 already has a fallback for this exact case (manual Gerrit topic entry).
 
 In `--dry-run`, no real ticket is created, so Phase 6 later falls back to asking the user for
